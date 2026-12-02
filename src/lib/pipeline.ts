@@ -166,7 +166,8 @@ function readTermsCall(offer: Offer, reading: Reading) {
   return {
     name: offer.kind === "audio" ? "read_call" : "read_terms",
     instructions: READ_TERMS_INSTRUCTIONS,
-    parts: [billContext(reading), ...offerParts(offer)],
+    // Keep the shared offer first so consecutive months of a year check hit Meta's prompt cache.
+    parts: [...offerParts(offer), billContext(reading)],
     schema: termsSchema,
     effort: "high",
     maxOutputTokens: offer.kind === "audio" ? OUTPUT_TOKENS.read_call : OUTPUT_TOKENS.read_terms,

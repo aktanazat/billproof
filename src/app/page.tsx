@@ -18,7 +18,7 @@ const samples: Sample[] = z
       outcome: z.string(),
       image: z.string(),
       bills: z.array(z.string()).min(1),
-      offer: z.discriminatedUnion("kind", [z.object({ kind: z.literal("text"), text: z.string() }), z.object({ kind: z.literal("call"), url: z.string() })]),
+      offer: z.discriminatedUnion("kind", [z.object({ kind: z.literal("text"), text: z.string() }), z.object({ kind: z.literal("call"), url: z.string() })]).nullable(),
     }),
   )
   .parse(data);

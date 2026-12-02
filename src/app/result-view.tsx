@@ -176,7 +176,11 @@ function ClaimRow({ claim, index, result, callUrl, mark, onToggle, onConfirm, on
 
       {/* On a phone the note and the control stack, so the control sits at the left whether or not a note precedes it. */}
       <div className="flex flex-col items-start gap-3 sm:ml-[30px] sm:flex-row sm:items-center">
-        {claim.lookedFor && <p className="max-w-[34rem] text-[13px] leading-[18px] text-text-2">{"Checked against the company's side before claiming."}</p>}
+        {claim.lookedFor && (
+          <p className="max-w-[34rem] text-[13px] leading-[18px] text-text-2">
+            <span className="font-medium text-text">Checked the company&apos;s side:</span> {inPlainWords(claim.lookedFor)}
+          </p>
+        )}
         {mark === "needs_confirmation" ? (
           <button
             type="button"
@@ -185,12 +189,12 @@ function ClaimRow({ claim, index, result, callUrl, mark, onToggle, onConfirm, on
               onConfirm();
             }}
             aria-label={`${confirmLabel}: ${title}`}
-            className="h-8 rounded-lg bg-text px-3 text-[13px] font-medium text-white hover:bg-black sm:ml-auto"
+            className="h-8 shrink-0 whitespace-nowrap rounded-lg bg-text px-3 text-[13px] font-medium text-white hover:bg-black sm:ml-auto"
           >
             {confirmLabel}
           </button>
         ) : (
-          <label className="inline-flex min-h-6 cursor-pointer items-center gap-2 text-[13px] text-text-2 select-none sm:ml-auto">
+          <label className="inline-flex min-h-6 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap text-[13px] text-text-2 select-none sm:ml-auto">
             <input
               ref={(input) => {
                 if (!input || !confirming.current) return;
@@ -239,7 +243,16 @@ function Transcript({ transcript, provider, callUrl }: { transcript: TranscriptT
 // keyboard continues from there instead of the top of the page. Used as a ref on an element with tabIndex -1.
 export const focusOnShow = (element: HTMLElement | null) => element?.focus();
 
-export function MessageBox({ message }: { message: Message }) {
+export type MessageContext = {
+  waitingCount?: number;
+  waitingCents?: number;
+  confirmWhat?: string;
+  hasClaims?: boolean;
+  hasFees?: boolean;
+  hasCall?: boolean;
+};
+
+export function MessageBox({ message, context }: { message: Message; context?: MessageContext }) {
   const [format, setFormat] = useState<"chat" | "email" | "call" | "complaint">("chat");
   const [copied, setCopied] = useState<"no" | "yes" | "failed">("no");
   const box = useRef<HTMLTextAreaElement>(null);
@@ -251,11 +264,22 @@ export function MessageBox({ message }: { message: Message }) {
     ["call", "Call script"],
     ["complaint", "Complaint"],
   ] as const;
+  const mailtoHref = (() => {
+    if (format !== "email") return null;
+    const lines = text.split("\n");
+    const subject = lines[0]?.startsWith("Subject: ") ? lines[0].slice(9) : "Billing correction";
+    const body = lines[0]?.startsWith("Subject: ") ? lines.slice(2).join("\n") : text;
+    const href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    return href.length <= 2_000 ? href : null;
+  })();
+  const [beforeFcc, afterFcc] = COMPLAINT_WHERE.split("consumercomplaints.fcc.gov");
+  const waitingCount = context?.waitingCount ?? 0;
+
   return (
     <section className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-[17px] font-semibold">Message</h2>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 print:hidden">
           {/* Tabs as screen readers announce them: one Tab stop, the selected tab; the arrow keys, Home and End move
               between them and select as they go. */}
           <div
@@ -279,6 +303,11 @@ export function MessageBox({ message }: { message: Message }) {
               </button>
             ))}
           </div>
+          {mailtoHref && (
+            <a href={mailtoHref} className="inline-flex h-8 items-center rounded-lg bg-fill px-3 text-[13px] text-text hover:bg-fill-2">
+              Open in Mail
+            </a>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -303,6 +332,11 @@ export function MessageBox({ message }: { message: Message }) {
           </button>
         </div>
       </div>
+      {waitingCount > 0 && (
+        <p className="rounded-lg bg-fill px-3 py-2 text-[13px] text-text-2 print:hidden">
+          {waitingCount} {waitingCount === 1 ? "claim" : "claims"} ({usd(context?.waitingCents ?? 0)}) waiting above — confirm {context?.confirmWhat ?? "above"} to add {waitingCount === 1 ? "it" : "them"} to this message.
+        </p>
+      )}
       <div role="tabpanel" id={`${ids}-panel`} aria-labelledby={`${ids}-${format}`}>
         {/* Grown to the whole message where the browser can size a text box to its content: the message is what gets
             sent, and at 280 px a phone showed a quarter of a year's email. Elsewhere it keeps its height and scrolls. */}
@@ -310,7 +344,51 @@ export function MessageBox({ message }: { message: Message }) {
         {/* A printed text box shows only what fits its height on screen; on paper the whole message prints instead. */}
         <p className="hidden whitespace-pre-wrap text-[13px] leading-[19px] print:block">{text}</p>
       </div>
-      {format === "complaint" && <p className="text-[13px] text-text-2">{COMPLAINT_WHERE}</p>}
+      {format === "complaint" && (
+        <div className="flex flex-col gap-1 text-[13px] text-text-2 print:hidden">
+          <p className="tabular-nums">
+            {text.length.toLocaleString("en-US")} / 2,000 characters
+            {text.length <= 2_000
+              ? ` — fits the FCC form with ${(2_000 - text.length).toLocaleString("en-US")} left for the company’s reply.`
+              : " — shorten before pasting into the FCC form."}
+          </p>
+          <p>
+            {beforeFcc}
+            <a href="https://consumercomplaints.fcc.gov" target="_blank" rel="noopener noreferrer" className="underline hover:text-text">
+              consumercomplaints.fcc.gov
+            </a>
+            {afterFcc}
+          </p>
+        </div>
+      )}
+      {format === "call" && (
+        <details className="border-t border-line print:hidden">
+          <summary className="flex h-11 cursor-pointer list-none items-center justify-between text-[15px]">
+            <span>If the rep pushes back</span>
+            <span className="text-[13px] text-text-2">Rebuttals</span>
+          </summary>
+          <ul className="flex flex-col gap-2 pb-3 text-[13px] leading-[18px] text-text-2">
+            {context?.hasCall && (
+              <li>
+                <span className="font-medium text-text">“I don&apos;t see that offer on your account”:</span> Read the exact timestamped quote from your call recording and ask for a supervisor or retention team who can check call notes and apply the promised rate.
+              </li>
+            )}
+            {context?.hasClaims && (
+              <li>
+                <span className="font-medium text-text">“Promotional pricing expired”:</span> Cite the exact confirmation wording or end date and ask them to verify the original order date in their billing system.
+              </li>
+            )}
+            {context?.hasFees && (
+              <li>
+                <span className="font-medium text-text">“That fee is a government tax”:</span> Broadcast TV, Regional Sports, Network Enhancement and Regulatory Cost Recovery charges are company-set surcharges, not government taxes. Ask whether they can waive or credit them.
+              </li>
+            )}
+            <li>
+              <span className="font-medium text-text">If they refuse a full credit:</span> Get a reference number, ask for Retention, and note that an FCC Informal Complaint requires a written carrier response within 30 days.
+            </li>
+          </ul>
+        </details>
+      )}
       {/* The button's own "Copied" isn't spoken while it has focus; a status line is. A refused copy needs none: the
           message is selected and takes focus. */}
       <p role="status" className="sr-only">
@@ -321,6 +399,13 @@ export function MessageBox({ message }: { message: Message }) {
 }
 
 export function Trace({ calls, spentMicros, notes }: { calls: CallRecord[]; spentMicros: number; notes: string[] }) {
+  const totalInput = calls.reduce((t, c) => t + (c.reused ? 0 : c.inputTokens), 0);
+  const totalCached = calls.reduce((t, c) => t + (c.reused ? 0 : c.cachedTokens), 0);
+  const cacheNote =
+    totalCached > 0 && totalInput > 1
+      ? `${totalCached.toLocaleString("en-US")} of ${totalInput.toLocaleString("en-US")} input tokens served from Meta's prompt cache (${Math.round((totalCached / totalInput) * 100)}%).`
+      : null;
+  const allNotes = cacheNote ? [...notes, cacheNote] : notes;
   return (
     <details className="border-t border-line">
       <summary className="flex h-11 cursor-pointer list-none items-center justify-between text-[15px]">
@@ -328,7 +413,7 @@ export function Trace({ calls, spentMicros, notes }: { calls: CallRecord[]; spen
         <span className="text-[13px] text-text-2 tabular-nums">{formatMicros(spentMicros)}</span>
       </summary>
       <div className="flex flex-col gap-3 pb-4 text-[13px] leading-[18px] text-text-2">
-        {notes.map((note, i) => (
+        {allNotes.map((note, i) => (
           <p key={i}>{note}</p>
         ))}
         {/* Scrolls on its own when the screen is too narrow for its columns (a phone zoomed in), not the whole page. */}
@@ -340,6 +425,7 @@ export function Trace({ calls, spentMicros, notes }: { calls: CallRecord[]; spen
               <th className="py-1.5 font-normal">Muse Ember step</th>
               <th className="py-1.5 pl-2 font-normal">Effort</th>
               <th className="py-1.5 pl-2 text-right font-normal">Tokens in</th>
+              <th className="py-1.5 pl-2 text-right font-normal">Cached</th>
               <th className="py-1.5 pl-2 text-right font-normal">Tokens out</th>
               <th className="py-1.5 pl-2 text-right font-normal">Cost</th>
             </tr>
@@ -350,6 +436,7 @@ export function Trace({ calls, spentMicros, notes }: { calls: CallRecord[]; spen
                 <td className="py-1.5 text-text">{CALL_NAMES[call.name] ?? call.name}</td>
                 <td className="py-1.5 pl-2">{call.effort}</td>
                 <td className="py-1.5 pl-2 text-right">{call.reused ? "reused" : call.inputTokens.toLocaleString("en-US")}</td>
+                <td className="py-1.5 pl-2 text-right">{call.reused ? "" : call.cachedTokens > 0 ? `${call.cachedTokens.toLocaleString("en-US")} (${Math.round((call.cachedTokens / Math.max(1, call.inputTokens)) * 100)}%)` : "0"}</td>
                 <td className="py-1.5 pl-2 text-right">{call.reused ? "" : call.outputTokens.toLocaleString("en-US")}</td>
                 <td className="py-1.5 pl-2 text-right">{formatMicros(call.costMicros)}</td>
               </tr>
@@ -394,7 +481,7 @@ export function ResultView({
 }) {
   const [focus, setFocus] = useState<string[] | null>(null);
   const back = (
-    <button type="button" onClick={onBack} className="h-9 shrink-0 rounded-lg bg-fill px-4 text-[15px] hover:bg-fill-2">
+    <button type="button" onClick={onBack} className="h-9 shrink-0 rounded-lg bg-fill px-4 text-[15px] hover:bg-fill-2 print:hidden">
       {backLabel}
     </button>
   );
@@ -519,7 +606,12 @@ export function ResultView({
             </p>
           )}
         </div>
-        {back}
+        <div className="flex flex-wrap items-center gap-2 print:hidden">
+          <button type="button" onClick={() => window.print()} className="h-9 shrink-0 rounded-lg bg-fill px-4 text-[15px] hover:bg-fill-2">
+            Save evidence PDF
+          </button>
+          {back}
+        </div>
       </header>
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-10 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
@@ -547,7 +639,6 @@ export function ResultView({
                   />
                 ))}
               </ol>
-              {result.transcript && <Transcript transcript={result.transcript} provider={result.offerProvider ?? provider} callUrl={callUrl} />}
             </Section>
           )}
 
@@ -605,7 +696,7 @@ export function ResultView({
                         </p>
                       )}
                       {canInclude && (
-                        <label className="inline-flex min-h-6 cursor-pointer items-center gap-2 text-[13px] text-text-2 select-none">
+                        <label className="inline-flex min-h-6 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap text-[13px] text-text-2 select-none">
                           <input type="checkbox" checked={selection.questions[question.id] === true} onChange={() => dispatch({ type: "toggle_question", bill, id: question.id })} aria-label={`Ask in message: ${questionTitle(question, questionLines, result)}`} className="size-4 accent-[var(--text)]" />
                           Ask in message
                         </label>
@@ -653,11 +744,30 @@ export function ResultView({
                   );
                 })}
               </ul>
-              {result.transcript && <Transcript transcript={result.transcript} provider={result.offerProvider ?? provider} callUrl={callUrl} />}
             </Section>
           )}
 
-          {message && <MessageBox message={message} />}
+          {result.transcript && result.transcript.length > 0 && <Transcript transcript={result.transcript} provider={result.offerProvider ?? provider} callUrl={callUrl} />}
+
+          {message ? (
+            <MessageBox
+              message={message}
+              context={{
+                waitingCount: unconfirmed.length,
+                waitingCents: unconfirmed.reduce((t, c) => t + c.amountCents, 0),
+                confirmWhat: result.transcript ? "what you heard" : result.billIsImage ? (markedLines === 1 ? "the marked line" : "the marked lines") : "what the offer says",
+                hasClaims: selectedIds.size > 0,
+                hasFees: questions.some((q) => includedIds.has(q.id) && q.kind === "unagreed_fee"),
+                hasCall: result.transcript !== null,
+              }}
+            />
+          ) : (
+            waiting && (
+              <p className="text-[13px] text-text-2 print:hidden">
+                Confirm {result.transcript ? "what you heard" : result.billIsImage ? (markedLines === 1 ? "the marked line" : "the marked lines") : "what the offer says"} above to draft your dispute.
+              </p>
+            )
+          )}
           <Trace calls={result.calls} spentMicros={result.spentMicros} notes={notes} />
         </div>
       </div>

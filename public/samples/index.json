@@ -26,6 +26,19 @@
     }
   },
   {
+    "id": "internet-defense",
+    "title": "Fine print catches a false claim",
+    "outcome": "$15.00 claimed; $5.00 dropped by company's side",
+    "image": "/samples/internet-defense.png",
+    "bills": [
+      "/samples/internet-defense.pdf"
+    ],
+    "offer": {
+      "kind": "text",
+      "text": "From: Bayline Fiber <orders@bayline.example>\nSubject: Your Bayline order is confirmed\nDate: October 28, 2025\n\nHi Jordan, thanks for choosing Bayline Fiber.\n\nYour plan: Fiber 500 Internet\nMonthly price: $55.00/mo with Autopay & Paperless (2-year price guarantee through 10/31/2027)\nWi-Fi Gateway: included at no extra cost\nInstallation: free\n\nA $5.00/mo Regional Infrastructure Fee applies in your area and may be combined with your plan line."
+    }
+  },
+  {
     "id": "mobile-autopay",
     "title": "Phone, autopay credit",
     "outcome": "$10.00 credit missing",
@@ -87,5 +100,26 @@
       "kind": "text",
       "text": "From: Bayline Fiber <orders@bayline.example>\nSubject: Your Bayline order is confirmed\nDate: October 28, 2025\n\nHi Jordan, thanks for choosing Bayline Fiber.\n\nYour plan: Fiber 500 Internet\nMonthly price: $55.00/mo with Autopay & Paperless (2-year price guarantee through 10/31/2027)\nWi-Fi Gateway: included at no extra cost\nInstallation: free\n\nPrice excludes taxes and government fees. The 2-year price guarantee applies to your internet plan rate."
     }
+  },
+  {
+    "id": "year-no-offer",
+    "title": "A year of bills, no offer",
+    "outcome": "No offer needed: bill crept up $30.50/mo",
+    "image": "/samples/year/year-12.png",
+    "bills": [
+      "/samples/year/year-01.pdf",
+      "/samples/year/year-02.pdf",
+      "/samples/year/year-03.pdf",
+      "/samples/year/year-04.pdf",
+      "/samples/year/year-05.pdf",
+      "/samples/year/year-06.pdf",
+      "/samples/year/year-07.pdf",
+      "/samples/year/year-08.pdf",
+      "/samples/year/year-09.pdf",
+      "/samples/year/year-10.pdf",
+      "/samples/year/year-11.pdf",
+      "/samples/year/year-12.pdf"
+    ],
+    "offer": null
   }
 ]

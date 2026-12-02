@@ -13,6 +13,8 @@ test("no button on the start screen holds block content", () => {
   const buttons = [...html.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/g)].map((m) => m[1]);
   expect(buttons.length).toBeGreaterThanOrEqual(2);
   expect(buttons.filter((inner) => /<(div|p|section|ul|ol|li|h[1-6]|table)\b/.test(inner))).toEqual([]);
+  expect(html).toContain('aria-label="Add the offer as a file or recording"');
+  expect(html).toMatch(/<input[^>]*type="file"[^>]*multiple[^>]*aria-label="Add the offer as a file or recording"/);
 });
 
 // A moment in a call (a play button's "0:11", a transcript line, a recording's length) reads as minutes and two-digit

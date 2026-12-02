@@ -28,7 +28,7 @@ const scenario = {
   notBillMonth: null as string | null,
 };
 // The pictures the last offer reading was sent, so a test can see which pictures were read as the offer.
-const seen = { offerPictures: 0 };
+const seen = { offerPictures: 0, termsContentTexts: [] as string[] };
 // A failure thrown here is built from the same module copy the pipeline is given, so it is recognised as Muse Ember's.
 type Sent = { call: { name: string }; body: { input: { content: { type: string; image_url?: string; text?: string }[] }[] } };
 const monthOf = (request: Sent) => (request.body.input[0].content.some((part) => part.image_url?.endsWith("B") || part.text?.includes("February")) ? "February" : "January");
@@ -46,7 +46,10 @@ vi.mock("./ember", async (actual) => {
     if ((name === "read_bill" || (name as string) === "reread_bill") && month === scenario.tooLong) throw new real.EmberError("truncated", "max_output_tokens", 900);
     if (name === "read_bill" && month === scenario.declined) throw new real.EmberError("refused", "refusal", 900);
     if (name === "sort_pages") return { output: { pages: scenario.sorted.map((kind, i) => ({ page: i + 1, kind })) }, usage: { inputTokens: 1000, cachedTokens: 0, outputTokens: 50 }, costMicros: COST.sort_pages };
-    if (name === "read_terms") seen.offerPictures = content.filter((part) => part.image_url).length;
+    if (name === "read_terms") {
+      seen.offerPictures = content.filter((part) => part.image_url).length;
+      seen.termsContentTexts = content.flatMap((part) => (part.text ? [part.text] : []));
+    }
     if (name === "challenge") {
       const ids = content.flatMap((part) => [...(part.text ?? "").matchAll(/^Claim (\S+) \(/gm)].map((m) => m[1]));
       const challenges = ids.map((id) => ({ claim_id: id, looked_for: "A later price in the offer.", verdict: scenario.counterQuote ? "refuted" : "stands", counter_quote: scenario.counterQuote, counter_source: scenario.counterQuote ? "offer" : null }));
@@ -287,4 +290,15 @@ test("an earlier statement that can't be read leaves out the comparison, never t
   const readable = await checkWithEarlier("EE");
   for (const last of [cutOff, notABill]) expect(last).toMatchObject({ type: "result", result: { outcome: "checked", change: null } });
   expect(readable).toMatchObject({ type: "result", result: { outcome: "checked", change: { earlierCents: 5500, currentCents: 5500 } } });
+});
+
+test("read_terms sends the shared offer before the per-bill context so year checks keep a cacheable prefix", async () => {
+  seen.termsContentTexts = [];
+  await runCheck(
+    { bills: [{ pages: [{ image: "data:image/png;base64,iVBORw0KGgoPC", text: null }] }], offer: { kind: "text", text: "Fiber 500 for $55 a month (cache prefix check)" } },
+    { ledger: openLedger(":memory:", 1_000_000), client: "test", signal: new AbortController().signal, emit: () => {} },
+  );
+  expect(seen.termsContentTexts.length).toBeGreaterThanOrEqual(2);
+  expect(seen.termsContentTexts[0]).toContain("What the customer was promised");
+  expect(seen.termsContentTexts.at(-1)).toContain("Current bill from");
 });

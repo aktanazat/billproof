@@ -14,9 +14,11 @@ const run = JSON.parse(readFileSync(runFile, "utf8"));
 
 const out = path.join(process.cwd(), "public", "samples", "saved");
 await mkdir(out, { recursive: true });
-for (const sample of Object.keys(SAMPLE_CASES)) {
-  const result = await savedSampleResult(sample, run);
-  if (!result) throw new Error(`${sample}: no result in ${runFile}`);
-  await writeFile(path.join(out, `${sample}.json`), JSON.stringify({ savedOn, result }));
+for (const [sample, spec] of Object.entries(SAMPLE_CASES)) {
+  const source = spec.runFile ? JSON.parse(readFileSync(path.join(process.cwd(), "eval", spec.runFile), "utf8")) : run;
+  const date = spec.runFile ? "2026-12-01" : savedOn;
+  const result = await savedSampleResult(sample, source);
+  if (!result) throw new Error(`${sample}: no result in ${spec.runFile ?? runFile}`);
+  await writeFile(path.join(out, `${sample}.json`), JSON.stringify({ savedOn: date, result }));
   console.log(`${sample}: ${result.outcome}`);
 }

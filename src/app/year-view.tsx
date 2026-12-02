@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { offerOmitted, type CheckAction, type CheckState } from "@/lib/check-machine";
+import { yearDrift } from "@/lib/decide";
 import { buildYearMessage, MONTHS, usd } from "@/lib/letter";
 import type { CallRecord, Checked, YearResult } from "@/lib/result";
 import { inPlainWords } from "./evidence";
@@ -146,13 +147,31 @@ export function YearView({ state, result, dispatch }: { state: Done; result: Yea
     }
   }
 
+  const drift = yearDrift(checked.map((month) => ({ bill: month.bill, reading: month.result.reading, totals: month.result.totals })));
+  const validMonths = checked.filter((month) => month.result.reading.line_items.length > 0 && month.result.totals.lineSum !== "mismatch");
+  const firstValid = validMonths[0];
+  const lastValid = validMonths.at(-1);
+  const stepByBill = new Map(drift.steps.map((step) => [step.bill, step]));
+  const risingSteps = new Map(drift.steps.filter((step) => step.deltaCents > 0).map((step) => [step.bill, step.change]));
+
   // The message carries what each month's page keeps ticked: its claims, and the questions shown there.
-  const selectedMonths = checked.map((month) => ({
+  // With no offer given and consecutive-month hikes detected, draft a hike-explanation message from those diffs.
+  const baseSelectedMonths = checked.map((month) => ({
     ...month.result,
     claims: month.result.claims.filter((claim) => markOf(month.bill, claim.id) === "selected"),
     questions: month.result.questions.filter((question) => SHOWN_QUESTIONS.has(question.kind) && state.selections[month.bill]?.questions[question.id] === true),
   }));
-  const message = selectedMonths.some((month) => month.claims.length > 0 || month.questions.length > 0) || rising > 0 ? buildYearMessage(selectedMonths) : null;
+  const hasBaseMessageContent = baseSelectedMonths.some((month) => month.claims.length > 0 || month.questions.length > 0) || rising > 0;
+  const selectedMonths =
+    !hadOffer && !hasBaseMessageContent && risingSteps.size > 0
+      ? baseSelectedMonths.map((month, i) => ({ ...month, change: month.change ?? risingSteps.get(checked[i].bill) ?? null }))
+      : baseSelectedMonths;
+  const message = hasBaseMessageContent || (!hadOffer && risingSteps.size > 0) ? buildYearMessage(selectedMonths) : null;
+  const monthByBill = new Map(checked.map((month) => [month.bill, month.result]));
+  const unconfirmedYearClaims = checked.flatMap((month) => month.result.claims.filter((claim) => markOf(month.bill, claim.id) === "needs_confirmation"));
+  const allSelectedClaims = selectedMonths.flatMap((month) => month.claims);
+  const allSelectedFees = selectedMonths.some((month) => month.questions.some((question) => question.kind === "unagreed_fee"));
+  const anyCall = checked.some((month) => month.result.transcript !== null);
   const skipped = [
     leftOut("could_not_check", "couldn't be read", "couldn't be read"),
     leftOut("not_a_bill", "isn't a bill", "aren't bills"),
@@ -169,6 +188,7 @@ export function YearView({ state, result, dispatch }: { state: Done; result: Yea
   // can't tell what to replace it with.
   const unreadable = result.months.flatMap((month) => (month.result.outcome === "could_not_check" ? [{ bill: month.bill, name: state.inputs.bills[month.bill]?.name ?? `Bill ${month.bill + 1}`, reason: month.result.reason }] : []));
   const largest = Math.max(1, ...checked.map((month) => claimed(month.result)));
+  const maxBillCents = Math.max(1, ...checked.map((month) => (month.result.totals.lineSum !== "mismatch" ? Math.max(0, month.result.totals.lineSumCents) : 0)));
   const chartTitle = firstBad < 0 ? "Statements by month" : firstBad > 0 && dateOf(checked[firstBad].result) ? `Overcharged from ${monthOf(checked[firstBad].result, true)}` : "Overcharge by month";
 
   return (
@@ -197,9 +217,14 @@ export function YearView({ state, result, dispatch }: { state: Done; result: Yea
             </p>
           ))}
         </div>
-        <button type="button" onClick={() => dispatch({ type: "edit" })} className="h-9 shrink-0 rounded-lg bg-fill px-4 text-[15px] hover:bg-fill-2">
-          Check other bills
-        </button>
+        <div className="flex flex-wrap items-center gap-2 print:hidden">
+          <button type="button" onClick={() => window.print()} className="h-9 shrink-0 rounded-lg bg-fill px-4 text-[15px] hover:bg-fill-2">
+            Save evidence PDF
+          </button>
+          <button type="button" onClick={() => dispatch({ type: "edit" })} className="h-9 shrink-0 rounded-lg bg-fill px-4 text-[15px] hover:bg-fill-2">
+            Check other bills
+          </button>
+        </div>
       </header>
 
       {checked.length > 0 && (
@@ -219,12 +244,24 @@ export function YearView({ state, result, dispatch }: { state: Done; result: Yea
               const full = dateOf(month.result) ? monthOf(month.result, true) : (state.inputs.bills[month.bill]?.name ?? shown);
               const visible = [shown, ...(amount > 0 ? [usd(amount)] : []), ...(unconfirmed ? ["To confirm"] : [])].join(" ");
               const status = amount > 0 ? "overcharged" : asks(month) ? "charges worth asking about" : rose(month) ? "higher than the bill before" : !hadOffer ? "no offer to compare" : compared(month) ? "matches the offer" : "not compared with the offer";
+              const billTotal = month.result.totals.lineSum !== "mismatch" ? month.result.totals.lineSumCents : 0;
+              const jumpedUp = (stepByBill.get(month.bill)?.deltaCents ?? 0) > 0;
               return (
                 <li key={month.bill}>
                   <button type="button" ref={month.bill === cameBackFrom ? focusOnShow : undefined} onClick={() => setOpen(month.bill)} className="group flex w-full flex-col gap-2 rounded-lg text-left" aria-label={`${visible}${shown === full ? "" : `, ${full}`}: ${status}`}>
                     <span className="flex h-28 items-end rounded-t-md border-b border-line px-1.5 group-hover:bg-fill">
                       {/* Printed in colour: browsers drop backgrounds on paper, and the bar is the chart. */}
-                      {amount > 0 && <span className="w-full rounded-t-[3px] bg-red [print-color-adjust:exact]" style={{ height: `${Math.max(8, (amount / largest) * 100)}%` }} />}
+                      {amount > 0 ? (
+                        <span className="w-full rounded-t-[3px] bg-red [print-color-adjust:exact]" style={{ height: `${Math.max(8, (amount / largest) * 100)}%` }} />
+                      ) : (
+                        firstBad < 0 &&
+                        billTotal > 0 && (
+                          <span
+                            className={`w-full rounded-t-[3px] [print-color-adjust:exact] ${jumpedUp ? "bg-text/35" : "bg-fill-2"}`}
+                            style={{ height: `${Math.max(10, (billTotal / maxBillCents) * 100)}%` }}
+                          />
+                        )
+                      )}
                     </span>
                     {/* The spaces keep the words apart in the button's text; the column layout doesn't show them. */}
                     <span className="text-[13px] text-text-2">{shown}</span>{" "}
@@ -239,8 +276,60 @@ export function YearView({ state, result, dispatch }: { state: Done; result: Yea
         </section>
       )}
 
+      {drift.steps.length > 0 && drift.baselineCents !== null && drift.latestCents !== null && firstValid && lastValid && (
+        <section className="mt-10 max-w-[720px] border-t border-line pt-6">
+          <h2 className="text-[17px] font-semibold">How your bill changed across the year</h2>
+          <p className="mt-1 text-[13px] leading-[18px] text-text-2 tabular-nums">
+            {drift.netDeltaCents > 0
+              ? `Up ${usd(drift.netDeltaCents)} a month from ${monthOf(firstValid.result)} (${usd(drift.baselineCents)}) to ${monthOf(lastValid.result)} (${usd(drift.latestCents)})${drift.extraPaidCents > drift.netDeltaCents ? `, ${usd(drift.extraPaidCents)} extra paid above the ${monthOf(firstValid.result)} rate.` : "."}`
+              : drift.netDeltaCents < 0
+                ? `Down ${usd(Math.abs(drift.netDeltaCents))} a month from ${monthOf(firstValid.result)} (${usd(drift.baselineCents)}) to ${monthOf(lastValid.result)} (${usd(drift.latestCents)}).`
+                : `Changed mid-year, ending at ${usd(drift.latestCents)} in ${monthOf(lastValid.result)}${drift.extraPaidCents > 0 ? ` (${usd(drift.extraPaidCents)} extra paid above the ${monthOf(firstValid.result)} rate).` : "."}`}
+          </p>
+          <ol className="mt-3 flex flex-col">
+            {drift.steps.map((step) => {
+              const curr = monthByBill.get(step.bill);
+              if (!curr) return null;
+              return (
+                <li key={step.bill} className="flex flex-col gap-1 border-b border-line py-3">
+                  <div className="flex items-baseline justify-between gap-4 text-[15px]">
+                    <div className="flex items-baseline gap-3">
+                      <span className="font-medium">{monthOf(curr, true)}</span>
+                      <button type="button" onClick={() => setOpen(step.bill)} className="text-[13px] text-text-2 hover:text-text hover:underline print:hidden">
+                        Open
+                      </button>
+                    </div>
+                    <span className="shrink-0 font-medium tabular-nums">
+                      {step.deltaCents > 0 ? `+${usd(step.deltaCents)}` : usd(step.deltaCents)}
+                    </span>
+                  </div>
+                  <p className="text-[13px] leading-[18px] text-text-2">
+                    {step.change.lines
+                      .slice(0, 3)
+                      .map((line) => `${line.label}: ${line.beforeCents === null ? "new" : usd(line.beforeCents)} → ${line.afterCents === null ? "gone" : usd(line.afterCents)}`)
+                      .join(" · ")}
+                  </p>
+                </li>
+              );
+            })}
+          </ol>
+        </section>
+      )}
+
       <div className="mt-12 flex max-w-[720px] flex-col gap-10">
-        {message && <MessageBox message={message} />}
+        {message && (
+          <MessageBox
+            message={message}
+            context={{
+              waitingCount: unconfirmedYearClaims.length,
+              waitingCents: unconfirmedYearClaims.reduce((t, c) => t + c.amountCents, 0),
+              confirmWhat: toConfirm,
+              hasClaims: allSelectedClaims.length > 0,
+              hasFees: allSelectedFees,
+              hasCall: anyCall,
+            }}
+          />
+        )}
         <Trace calls={summarize(result.calls)} spentMicros={result.spentMicros} notes={[`${result.months.length} bills read in parallel${hadOffer ? `, ${checked.length} checked against the offer` : ""}.`]} />
       </div>
     </section>

@@ -295,6 +295,45 @@ export function earlierChange(earlier: Reading, earlierSource: Source, current: 
   return checkTotals(earlier, earlierSource).lineSum === "mismatch" ? null : compareBills(earlier, current);
 }
 
+export type YearDriftStep = {
+  bill: number;
+  prevBill: number;
+  deltaCents: number;
+  change: BillChange;
+};
+
+export type YearDrift = {
+  baselineCents: number | null;
+  latestCents: number | null;
+  netDeltaCents: number;
+  extraPaidCents: number;
+  steps: YearDriftStep[];
+};
+
+// Month-over-month total and line-item shifts across a sequence of statements, skipping any cut-off readings whose
+// extracted lines miss the bill's printed total.
+export function yearDrift(months: { bill: number; reading: Reading; totals: Totals }[]): YearDrift {
+  const valid = months.filter((m) => m.reading.line_items.length > 0 && m.totals.lineSum !== "mismatch");
+  if (valid.length < 2) {
+    const only = valid[0]?.totals.lineSumCents ?? null;
+    return { baselineCents: only, latestCents: only, netDeltaCents: 0, extraPaidCents: 0, steps: [] };
+  }
+  const baselineCents = valid[0].totals.lineSumCents;
+  const latestCents = valid[valid.length - 1].totals.lineSumCents;
+  const extraPaidCents = valid.slice(1).reduce((total, m) => total + Math.max(0, m.totals.lineSumCents - baselineCents), 0);
+  const steps: YearDriftStep[] = [];
+  for (let i = 1; i < valid.length; i++) {
+    const prev = valid[i - 1];
+    const curr = valid[i];
+    const change = compareBills(prev.reading, curr.reading);
+    const deltaCents = change.currentCents - change.earlierCents;
+    if (change.lines.length > 0 && deltaCents !== 0) {
+      steps.push({ bill: curr.bill, prevBill: prev.bill, deltaCents, change });
+    }
+  }
+  return { baselineCents, latestCents, netDeltaCents: latestCents - baselineCents, extraPaidCents, steps };
+}
+
 const GENERIC_PROVIDER_WORDS = new Set(["fiber", "cable", "internet", "wireless", "mobile", "power", "energy", "electric", "gas", "water", "tv", "communications", "telecom", "broadband", "inc", "llc", "co", "corp", "company", "the", "and", "of"]);
 
 function distinctiveWords(name: string): Set<string> {

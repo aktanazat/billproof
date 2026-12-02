@@ -8,9 +8,9 @@ import { brandOf } from "@/lib/decide";
 import { usd } from "@/lib/letter";
 import { cased, claimedCents, displayName, unagreedCents, unagreedFees, type RealBill } from "@/lib/real-bills";
 import { livePaused } from "@/lib/server-ledger";
-import { Thumbnail } from "../bill-page";
 import { alt as cardAlt, size as cardSize } from "../opengraph-image";
 import { SiteHeader } from "../site-header";
+import { BillList, type BillListItem } from "./bill-list";
 import { LiveRun } from "./live-run";
 
 // The live run's button is read on every visit, so it is off once the demo's budget can't cover a check.
@@ -174,6 +174,49 @@ export default function RealBills() {
 
   const ordered = [...bills].sort((a, b) => claimedCents(b) - claimedCents(a) || unagreedFees(b).length - unagreedFees(a).length || b.created - a.created);
 
+  const paidBackIds = new Set(PAID_BACK.map((post) => post.id));
+  const misreadIds = new Set(MISREAD.map((post) => post.id));
+  const sumNoteOf = (bill: Checked) => {
+    if (misreadIds.has(bill.id)) return null;
+    switch (bill.lineSum) {
+      case "ok":
+      case "due":
+      case "sections":
+        return "Adds up to the cent";
+      case "subtotal":
+        return "Subtotal adds up";
+      case "mismatch":
+        return "Partial picture";
+      case "not_printed":
+        return null;
+    }
+  };
+  const billItems: BillListItem[] = ordered.map((bill) => {
+    const billFees = unagreedFees(bill);
+    const feeCentsForBill = billFees.reduce((t, fee) => t + fee.cents, 0);
+    const feeNames = billFees.length > 0 ? namedOnce(billFees.flatMap((fee) => fee.lines)) : null;
+    const asked = [...new Set(bill.questions.map((question) => (question.kind === "repeated_charge" ? namedOnce(question.lines) : [...new Set(question.lines)].join(", "))))];
+    const company = companyOf(bill.provider ?? bill.sub);
+    const headerLabel = [displayName(bill), monthName(bill.period[0])].filter(Boolean).join(", ") || "Bill";
+    return {
+      id: bill.id,
+      title: bill.title,
+      permalink: bill.permalink,
+      company,
+      headerLabel,
+      sumNote: sumNoteOf(bill),
+      thumbnailSrc: `/api/real-image/${bill.id}/${bill.billPages[0] ?? 0}`,
+      claims: bill.claims,
+      feeNames,
+      feeCents: feeCentsForBill,
+      askedText: asked.length > 0 ? asked.join(", ") : null,
+      changeMoved: bill.change ? bill.change.currentCents - bill.change.earlierCents : null,
+      paidBack: paidBackIds.has(bill.id),
+      searchText: [bill.title, company, headerLabel, feeNames ?? "", asked.join(" "), bill.claims.flatMap((c) => c.lines).join(" ")].join(" ").toLowerCase(),
+    };
+  });
+  const filterCompanies = [...new Set(billItems.map((item) => item.company))].sort((a, b) => a.localeCompare(b));
+
   const stats = [
     ["Posts read", results.length.toLocaleString("en-US")],
     ["Real bills among them", bills.length.toLocaleString("en-US")],
@@ -238,6 +281,26 @@ export default function RealBills() {
           </section>
         )}
 
+        <section className="mt-14 grid gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+          <div>
+            <h2 className="text-[17px] font-semibold">How this stayed under $10</h2>
+            <p className="mt-1 text-[13px] leading-[18px] text-text-2">Exact token counting before every call, prompt cache hits across shared instructions, and a SQLite reservation ledger holding every local run and this live site under $10.</p>
+          </div>
+          <dl className="grid grid-cols-1 gap-px overflow-hidden rounded-xl bg-line sm:grid-cols-3">
+            {[
+              ["Eval suite (27 checks)", "6.4¢", "0.15¢ median · 216,796 of 229,354 input tokens cached (95%)"],
+              ["Reddit census (1,251 posts)", formatMicros(checksCost), `${formatMicros(realRun.spentMicros)} across all 44 audit passes`],
+              ["Hard budget guard", "< $10.00", "Pre-flight /input_tokens + SQLite WAL reservation cap"],
+            ].map(([label, value, detail]) => (
+              <div key={label} className="flex flex-col gap-1 bg-fill p-4">
+                <dt className="text-[13px] text-text-2">{label}</dt>
+                <dd className="text-[22px] font-semibold tracking-[-0.01em] tabular-nums">{value}</dd>
+                <dd className="text-[12px] leading-[16px] text-text-2">{detail}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+
         {leaderboard.length > 0 && (
           <section className="mt-14 grid gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
             <div>
@@ -295,35 +358,7 @@ export default function RealBills() {
           </div>
         </section>
 
-        <section className="mt-14">
-          <h2 className="text-[17px] font-semibold">Every bill</h2>
-          <ol className="mt-3 flex flex-col">
-            {ordered.map((bill) => (
-              <li key={bill.id} className="grid grid-cols-[72px_minmax(0,1fr)] gap-4 border-b border-line py-4 sm:grid-cols-[72px_minmax(0,1fr)_auto]">
-                <div className="h-[88px] w-[72px] overflow-hidden rounded-[4px] bg-white outline-1 -outline-offset-1 outline-line">
-                  <Thumbnail src={`/api/real-image/${bill.id}/${bill.billPages[0] ?? 0}`} lazy />
-                </div>
-                {/* Beside the thumbnail on a phone zoomed in, this column can be narrower than a fee's longest word. */}
-                <div className="flex min-w-0 flex-col gap-1 wrap-break-word">
-                  <p className="text-[13px] text-text-2">
-                    {[displayName(bill), monthName(bill.period[0])].filter(Boolean).join(", ") || "Bill"}
-                  </p>
-                  <p className="text-[15px] font-medium leading-snug wrap-anywhere">“{bill.title}”</p>
-                  <Finding bill={bill} />
-                  <Change bill={bill} />
-                </div>
-                <div className="col-start-2 flex flex-wrap items-center gap-2 sm:col-start-3 sm:flex-col sm:items-end">
-                  <Link href={`/?post=${bill.id}`} rel="nofollow" prefetch={false} aria-label={`Check it live: ${bill.title}`} className="inline-flex min-h-8 items-center rounded-lg bg-text px-3 py-1 text-[13px] font-medium text-white hover:bg-black">
-                    Check it live
-                  </Link>
-                  <a href={bill.permalink} aria-label={`Original post: ${bill.title}`} className="inline-flex min-h-8 items-center rounded-lg px-2 py-1 text-[13px] text-text-2 hover:bg-fill hover:text-text">
-                    Original post
-                  </a>
-                </div>
-              </li>
-            ))}
-          </ol>
-        </section>
+        <BillList items={billItems} companies={filterCompanies} />
       </section>
     </main>
   );

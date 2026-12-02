@@ -163,6 +163,39 @@ export const mobile: BillSpec = {
   },
 };
 
+export const internetDefense: BillSpec = {
+  ...baylineBill,
+  id: "internet-defense",
+  lines: [
+    { label: "Fiber 500 Internet", cents: 6500, section: "service", detail: "Nov 12 - Dec 11" },
+    { label: "Wi-Fi Gateway Rental", cents: 1500, section: "equipment", detail: "Nov 12 - Dec 11" },
+    { label: "Autopay & Paperless Discount", cents: -500, section: "credits" },
+    { label: "CA Communications Users Tax", cents: 251, section: "taxes" },
+  ],
+  previousBalanceCents: 7751,
+  paymentCents: 7751,
+  notices: ["Questions about your bill? Visit bayline.example/help or call 1-866-555-0144."],
+  proof: [
+    "From: Bayline Fiber <orders@bayline.example>",
+    "Subject: Your Bayline order is confirmed",
+    "Date: October 28, 2025",
+    "",
+    "Hi Jordan, thanks for choosing Bayline Fiber.",
+    "",
+    "Your plan: Fiber 500 Internet",
+    "Monthly price: $55.00/mo with Autopay & Paperless (2-year price guarantee through 10/31/2027)",
+    "Wi-Fi Gateway: included at no extra cost",
+    "Installation: free",
+    "",
+    "A $5.00/mo Regional Infrastructure Fee applies in your area and may be combined with your plan line.",
+  ].join("\n"),
+  expected: {
+    claims: [{ kind: "included_charged", labels: ["Wi-Fi Gateway Rental"], amountCents: 1500 }],
+    questions: [],
+    explained: [],
+  },
+};
+
 export const demoBills = [internetGuaranteed, internetExpired, mobile] as const;
 
 // Twelve monthly Bayline statements under the 2-year guarantee: the price creeps up in August and the gateway

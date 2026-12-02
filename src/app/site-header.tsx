@@ -9,7 +9,7 @@ export function SiteHeader({ current }: { current: "check" | "real" | null }) {
       <Link href="/" className="text-[17px] font-semibold tracking-[-0.01em]">
         Billproof
       </Link>
-      <nav className="flex items-center gap-6">
+      <nav className="flex items-center gap-6 print:hidden">
         <Link href="/real" className={link(current === "real")} aria-current={current === "real" ? "page" : undefined}>
           Real bills
         </Link>

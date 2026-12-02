@@ -4,6 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import { initialState, reduce, type CheckAction, type CheckState } from "@/lib/check-machine";
+import { yearDrift } from "@/lib/decide";
 import type { CheckEvent, Checked, YearResult } from "@/lib/result";
 import { YearView } from "./year-view";
 
@@ -439,4 +440,48 @@ test("a month that rose since the bill before is called higher, and the year off
   expect(html).toContain('aria-label="Jul 26, July 2026: higher than the bill before"');
   expect(heading(html)).toBe("Higher than the bill before on 1 of 12 statements");
   expect(html).toContain("is $20.00 higher than the one before: Fiber 500 Internet went from $55.00 to $75.00.");
+});
+
+test("a year with no offer still surfaces month-over-month hikes, neutral bars, and a drafted dispute message", () => {
+  if (!year) throw new Error("the saved run has no year result");
+  const noOffer: YearResult = {
+    ...year,
+    months: year.months.map((month) =>
+      month.result.outcome === "checked"
+        ? { ...month, result: { ...month.result, claims: [], hadOffer: false, promises: [], matchedPromiseIds: [] } }
+        : month,
+    ),
+  };
+  const running = { s: "running", inputs: initialState.inputs, attempts: 1, attempt: 1, stage: null, spentMicros: 0, live: {} } as unknown as CheckState;
+  const done = reduce(running, { type: "finished", attempt: 1, result: noOffer });
+  if (done.s !== "done") throw new Error("the finished year did not become a done state");
+  const html = renderToStaticMarkup(createElement(YearView, { state: done, result: noOffer, dispatch: () => {} }));
+  expect(html).toContain("How your bill changed across the year");
+  expect(html).toContain("Up $30.50 a month from Dec 25 ($57.01) to Nov 26 ($87.51), $71.34 extra paid above the Dec 25 rate.");
+  expect(html).toContain("+$5.17");
+  expect(html).toContain("+$25.33");
+  expect(html).toContain("Wi-Fi Gateway Rental: new → $15.00");
+  expect(html).toContain("bg-text/35");
+  expect(html).toContain("Message to send");
+  expect(html).toContain("The bill for Aug 12, 2026 to Sep 11, 2026 is $5.17 higher than the one before");
+  expect(html).toContain("Please explain these increases and correct anything I didn&#x27;t agree to.");
+});
+
+test("yearDrift skips statements whose charges do not add up to their printed total", () => {
+  if (!year) throw new Error("the saved run has no year result");
+  const augBill = year.months.find((m) => m.result.outcome === "checked" && m.result.reading.period_start?.startsWith("2026-08"))?.bill;
+  const sepBill = year.months.find((m) => m.result.outcome === "checked" && m.result.reading.period_start?.startsWith("2026-09"))?.bill;
+  const octBill = year.months.find((m) => m.result.outcome === "checked" && m.result.reading.period_start?.startsWith("2026-10"))?.bill;
+  const checked = year.months
+    .filter((month): month is { bill: number; result: Checked } => month.result.outcome === "checked")
+    .sort((a, b) => (a.result.reading.period_start ?? "").localeCompare(b.result.reading.period_start ?? ""))
+    .map((month) => ({
+      bill: month.bill,
+      reading: month.result.reading,
+      totals: month.bill === augBill ? { ...month.result.totals, lineSum: "mismatch" as const } : month.result.totals,
+    }));
+  const drift = yearDrift(checked);
+  expect(drift.steps.some((step) => step.bill === augBill)).toBe(false);
+  expect(drift.steps).toContainEqual(expect.objectContaining({ bill: sepBill, deltaCents: 517 }));
+  expect(drift.steps).toContainEqual(expect.objectContaining({ bill: octBill, deltaCents: 2533 }));
 });

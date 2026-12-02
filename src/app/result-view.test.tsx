@@ -573,4 +573,71 @@ describe("the result page's other sections", () => {
     expect(html).toContain("Only the first 6 of 9 pages were read. Add the pages with the charges as their own PDF, or as screenshots.");
     expect(html).not.toContain("Try the PDF from the company's website");
   });
+
+  test("call transcript renders once when both claims and explained exist, and still renders when neither exists", () => {
+    const transcript = [
+      { speaker: "company" as const, start_seconds: 5, text: "Fiber 500 is $55 a month." },
+      { speaker: "customer" as const, start_seconds: 12, text: "Great, thank you." },
+    ];
+    const p1: Checked["promises"][number] = { id: "P1", kind: "monthly_price", description: "", amount_cents: 5500, per_line: false, conditions: [], applies_from: null, applies_until: null, quote: "Fiber 500 is $55 a month", said_at_seconds: 5, covers_line_ids: ["L1"] };
+    const p2: Checked["promises"][number] = { id: "P2", kind: "included", description: "", amount_cents: null, per_line: false, conditions: [], applies_from: null, applies_until: "2026-10-01", quote: "Gateway included", said_at_seconds: 8, covers_line_ids: ["L2"] };
+    const both: Checked = {
+      ...checked([line("L1", "Fiber 500", 7000, "plan"), line("L2", "Gateway", 1500, "equipment")], []),
+      promises: [p1, p2],
+      matchedPromiseIds: ["P1", "P2"],
+      claims: [{ id: "C1", kind: "price_above_promise", lineIds: ["L1"], promiseId: "P1", actualCents: 7000, expectedCents: 5500, amountCents: 1500, needsConfirmation: false, lookedFor: null }],
+      explained: [{ id: "E1", kind: "promise_ended", lineIds: ["L2"], promiseId: "P2", endedOn: "2026-10-01" }],
+      transcript,
+    };
+    const bothHtml = page(both, { claims: { C1: "selected" }, questions: {} });
+    expect(bothHtml.match(/Call transcript/g)).toHaveLength(1);
+
+    const neither: Checked = {
+      ...checked([line("L1", "Fiber 500", 5500, "plan")], []),
+      promises: [p1],
+      matchedPromiseIds: ["P1"],
+      transcript,
+    };
+    expect(page(neither)).toContain("Call transcript");
+    expect(text(page(neither))).toContain("AT&T: Fiber 500 is $55 a month.");
+  });
+
+  test("claim shows what the company's side searched for in plain words", () => {
+    const p1: Checked["promises"][number] = { id: "P1", kind: "monthly_price", description: "", amount_cents: 5500, per_line: false, conditions: [], applies_from: null, applies_until: null, quote: "$55 a month", said_at_seconds: null, covers_line_ids: ["L1"] };
+    const result: Checked = {
+      ...checked([line("L1", "Fiber 500", 7000, "plan")], []),
+      promises: [p1],
+      matchedPromiseIds: ["P1"],
+      claims: [{ id: "C1", kind: "price_above_promise", lineIds: ["L1"], promiseId: "P1", actualCents: 7000, expectedCents: 5500, amountCents: 1500, needsConfirmation: false, lookedFor: "Searched line_items and applies_until for an offsetting credit." }],
+    };
+    const t = text(page(result, { claims: { C1: "selected" }, questions: {} }));
+    expect(t).toContain("Checked the company's side: Searched line items and end date for an offsetting credit.");
+  });
+
+  test("trace shows cached tokens and percentage from Meta's prompt cache", () => {
+    const result: Checked = {
+      ...checked([line("L1", "Fiber 500", 5500, "plan")], []),
+      calls: [
+        { name: "read_bill", effort: "high", inputTokens: 10_000, cachedTokens: 9_400, outputTokens: 500, costMicros: 1200, reused: false },
+      ],
+      spentMicros: 1200,
+    };
+    const t = text(page(result));
+    expect(t).toContain("Cached");
+    expect(t).toContain("9,400 (94%)");
+    expect(t).toContain("9,400 of 10,000 input tokens served from Meta's prompt cache (94%).");
+  });
+
+  test("message box warns about unconfirmed claims when fees keep the message open, and Save evidence PDF button renders", () => {
+    const p1: Checked["promises"][number] = { id: "P1", kind: "monthly_price", description: "", amount_cents: 5500, per_line: false, conditions: [], applies_from: null, applies_until: null, quote: "$55 a month", said_at_seconds: null, covers_line_ids: ["L1"] };
+    const result: Checked = {
+      ...checked([line("L1", "Fiber 500", 7000, "plan"), line("F1", "Network Fee", 399, "company_fee")], [{ id: "Q1", kind: "unagreed_fee", lineIds: ["F1"], promiseId: null }]),
+      promises: [p1],
+      matchedPromiseIds: ["P1"],
+      claims: [{ id: "C1", kind: "price_above_promise", lineIds: ["L1"], promiseId: "P1", actualCents: 7000, expectedCents: 5500, amountCents: 1500, needsConfirmation: true, lookedFor: null }],
+    };
+    const t = text(page(result, { claims: { C1: "needs_confirmation" }, questions: { Q1: true } }));
+    expect(t).toContain("Save evidence PDF");
+    expect(t).toContain("1 claim ($15.00) waiting above — confirm the marked line to add it to this message.");
+  });
 });

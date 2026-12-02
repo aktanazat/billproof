@@ -22,7 +22,7 @@ export type Sample = {
   bills: string[];
   // Pictures from one real post: loaded as a single pile that Muse Ember sorts into bill and promise.
   pictures?: string[];
-  offer: { kind: "text"; text: string } | { kind: "call"; url: string };
+  offer: { kind: "text"; text: string } | { kind: "call"; url: string } | null;
 };
 
 const BILL_ACCEPT = "application/pdf,image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif";
@@ -522,7 +522,7 @@ export function Checker({ samples, realSamples, startWith }: { samples: Sample[]
   const billHashes = useRef(new Map<string, string[]>());
   // The offer file's contents, so the bill added again as the offer (or the offer again as a bill) is caught: the check
   // would compare the bill with itself, paid for, and find no promise.
-  const offerHash = useRef<{ id: string; hash: string } | null>(null);
+  const offerHash = useRef<{ id: string; hashes: string[] } | null>(null);
   // Each bill's own files, so a pasted screenshot can join the bill as if it had been dropped with them.
   const billFiles = useRef(new Map<string, File[]>());
   const pastedCount = useRef(0);
@@ -704,11 +704,11 @@ export function Checker({ samples, realSamples, startWith }: { samples: Sample[]
     const current = shown.current;
     const existing = (current.s === "composing" ? current.inputs.bills : []).filter((doc) => doc.id !== replacing);
     const seen = new Set(existing.flatMap((doc) => billHashes.current.get(doc.id) ?? []));
-    const asOffer = current.s === "composing" && current.inputs.offer.kind === "file" && offerHash.current?.id === current.inputs.offer.doc.id ? offerHash.current.hash : null;
+    const asOffer = new Set(current.s === "composing" && current.inputs.offer.kind === "file" && offerHash.current?.id === current.inputs.offer.doc.id ? offerHash.current.hashes : []);
     // A statement added on its own and dropped again with new screenshots, as the offer box advises, means them to go
     // with it: its bill is replaced by one holding both, rather than the screenshots becoming a bill of their own.
     const droppedPdfs = dropped.filter(isPdf);
-    const newPictures = dropped.filter((file) => isPicture(file) && !seen.has(digests.get(file) ?? "") && digests.get(file) !== asOffer);
+    const newPictures = dropped.filter((file) => isPicture(file) && !seen.has(digests.get(file) ?? "") && !asOffer.has(digests.get(file) ?? ""));
     const statementHash = droppedPdfs.length === 1 && newPictures.length > 0 ? digests.get(droppedPdfs[0]) : undefined;
     const joined = statementHash === undefined ? undefined : existing.find((doc) => billHashes.current.get(doc.id)?.join() === statementHash);
     if (joined && statementHash) {
@@ -721,7 +721,7 @@ export function Checker({ samples, realSamples, startWith }: { samples: Sample[]
     for (const file of dropped) {
       const hash = digests.get(file) ?? "";
       const name = pasted.current.has(file) ? "the pasted screenshot" : file.name;
-      if (hash === asOffer) repeated.push(`${name} (as the offer)`);
+      if (asOffer.has(hash)) repeated.push(`${name} (as the offer)`);
       else if (seen.has(hash)) repeated.push(name);
       else {
         seen.add(hash);
@@ -812,16 +812,37 @@ export function Checker({ samples, realSamples, startWith }: { samples: Sample[]
   };
 
   const addOffer = async (files: File[]) => {
+    const pictures = files.filter(isPicture);
+    const docId = id();
+    if (files.length > 1 && pictures.length > 1 && !isPdf(files[0]) && !isRecording(files[0])) {
+      const kept = pictures.slice(0, MAX_OFFER_PAGES);
+      setOfferExtra(files.length - kept.length);
+      dispatch({ type: "offer_file_added", id: docId, name: `${kept.length} offer screenshots` });
+      const hashes = (await Promise.all(kept.map((f) => digestOf(f).catch(() => null)))).filter((h): h is string => h !== null);
+      offerHash.current = { id: docId, hashes };
+      const current = shown.current;
+      const bills = current.s === "composing" ? current.inputs.bills : [];
+      if (hashes.some((hash) => bills.some((doc) => billHashes.current.get(doc.id)?.includes(hash)))) {
+        return dispatch({ type: "prep_failed", id: docId, message: "One of these files is already added with the bill. Add the offer here: the confirmation email, a screenshot of the plan, or the sales call." });
+      }
+      try {
+        const prepared = await Promise.all(kept.map((f) => prepareFile(f, 1)));
+        dispatch({ type: "doc_prepared", id: docId, pages: prepared.flatMap((p) => p.pages), omitted: 0 });
+      } catch (error) {
+        dispatch({ type: "prep_failed", id: docId, message: error instanceof PrepareError ? error.message : "One of these screenshots could not be opened." });
+      }
+      return;
+    }
+
     const file = files[0];
     setOfferExtra(files.length - 1);
-    const docId = id();
     if (!isRecording(file)) {
       dispatch({ type: "offer_file_added", id: docId, name: file.name });
       // The file opener's refusal is worded for a bill; an offer it can't read (a Word file, a text file) can be pasted.
       if (!isPdf(file) && !isPicture(file)) return dispatch({ type: "prep_failed", id: docId, message: "This file can't be read. Remove it and paste the offer's words instead, or add it as a PDF, a screenshot or a call recording." });
       // A file that can't be read for its contents is left to the opener, which says why.
       const hash = await digestOf(file).catch(() => null);
-      offerHash.current = hash === null ? null : { id: docId, hash };
+      offerHash.current = hash === null ? null : { id: docId, hashes: [hash] };
       const current = shown.current;
       const bills = current.s === "composing" ? current.inputs.bills : [];
       if (hash !== null && bills.some((doc) => billHashes.current.get(doc.id)?.includes(hash))) {
@@ -911,9 +932,11 @@ export function Checker({ samples, realSamples, startWith }: { samples: Sample[]
       };
       const bills: Doc[] = [...pdfs, ...(sample.pictures ? [await pile(sample.pictures)] : [])];
       const offer: Inputs["offer"] =
-        sample.offer.kind === "text"
-          ? { kind: "text", text: sample.offer.text }
-          : { kind: "call", call: { id: `sample-${token}-call`, name: "Sales call.m4a", status: "ready", ...(await prepareCall(await fetchFile(sample.offer.url, "Sales call.m4a", "audio/mp4"), MAX_CALL_SECONDS)) } };
+        sample.offer === null
+          ? { kind: "none" }
+          : sample.offer.kind === "text"
+            ? { kind: "text", text: sample.offer.text }
+            : { kind: "call", call: { id: `sample-${token}-call`, name: "Sales call.m4a", status: "ready", ...(await prepareCall(await fetchFile(sample.offer.url, "Sales call.m4a", "audio/mp4"), MAX_CALL_SECONDS)) } };
       if (token !== sampleToken.current) return;
       const inputs = { bills, offer };
       sampleRun.current = sample.pictures ? null : { id: sample.id, inputs };
@@ -1064,7 +1087,7 @@ export function Checker({ samples, realSamples, startWith }: { samples: Sample[]
               <DocRow doc={offer.doc} onRemove={() => dispatch({ type: "removed", id: offer.doc.id })} />
               {offerExtra > 0 && (
                 <p role="status" className="mt-1 text-[13px] text-text-2">
-                  Only the first file was added. To include several screenshots of the offer, drop them in the bill box with the bill, and Billproof sorts them.
+                  An offer takes up to {MAX_OFFER_PAGES} screenshots, or 1 PDF or recording, so {offerExtra} {offerExtra === 1 ? "file wasn't" : "files weren't"} added.
                 </p>
               )}
             </div>
@@ -1080,7 +1103,7 @@ export function Checker({ samples, realSamples, startWith }: { samples: Sample[]
                   setOfferNote(null);
                   dispatch({ type: "offer_text", text: event.target.value });
                 }}
-                placeholder="Paste the order confirmation or plan details"
+                placeholder="Paste the confirmation email, FCC Broadband Facts, or plan details"
                 aria-label="What you were promised"
                 // 16 px on a phone: iPhone Safari zooms the page into a box with smaller text when it's tapped. It grows
                 // with a pasted offer, up to half the screen, so what was pasted can be read and trimmed in place.
@@ -1091,8 +1114,8 @@ export function Checker({ samples, realSamples, startWith }: { samples: Sample[]
                   {offerNote}
                 </p>
               )}
-              <FileTarget label="Add the offer as a file or recording" accept={OFFER_ACCEPT} onFiles={(files) => void addOffer(files)} className="mt-2 min-h-8 rounded-lg px-2 py-1 text-[13px] text-text-2 hover:bg-fill-2 hover:text-text data-[over]:bg-fill-2 data-[over]:text-text">
-                Add a screenshot, PDF or call recording instead
+              <FileTarget label="Add the offer as a file or recording" accept={OFFER_ACCEPT} multiple onFiles={(files) => void addOffer(files)} className="mt-2 min-h-8 rounded-lg px-2 py-1 text-[13px] text-text-2 hover:bg-fill-2 hover:text-text data-[over]:bg-fill-2 data-[over]:text-text">
+                Add screenshots, PDF or call recording instead
               </FileTarget>
             </>
           )}
@@ -1141,7 +1164,7 @@ export function Checker({ samples, realSamples, startWith }: { samples: Sample[]
       <section className="mt-16">
         <h2 className="text-[17px] font-semibold">Samples</h2>
         <p className="mt-1 text-[13px] text-text-2">Made-up bills that show each kind of check. Each one runs live on Muse Ember.</p>
-        <div className="-mx-3 mt-3 grid sm:grid-cols-2 lg:grid-cols-3">
+        <div className="-mx-3 mt-3 grid sm:grid-cols-2">
           {samples.map((sample) => (
             <SampleButton key={sample.id} sample={sample} busy={loadingSample !== null} loading={loadingSample === sample.id} onRun={() => trySample(sample)} />
           ))}

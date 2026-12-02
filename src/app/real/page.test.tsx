@@ -108,3 +108,14 @@ test("the cost per post is what the posts' checks cost, and the census total is 
   expect(intro).toMatch(/re-read/);
   expect(intro).not.toContain("The whole run");
 });
+
+test("shows the under-$10 economics proof, interactive filter counts, and arithmetic verification notes", () => {
+  const page = text.join(" ");
+  expect(page).toContain("How this stayed under $10");
+  expect(page).toContain("216,796 of 229,354 input tokens cached (95%)");
+  expect(page).toContain("All (132)");
+  expect(page).toContain("Company fees (36)");
+  expect(page).toContain("Price jump (7)");
+  expect(page).toContain("Paid back (4)");
+  expect(page).toContain("Adds up to the cent");
+});

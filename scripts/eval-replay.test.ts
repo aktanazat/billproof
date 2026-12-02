@@ -28,9 +28,16 @@ for (const run of ["run-2026-11-26.json", "run-2026-11-25b.json"]) {
 test("every sample's saved check is today's rules on its saved run", async () => {
   const samples: { id: string }[] = JSON.parse(readFileSync(path.join(import.meta.dirname, "..", "public", "samples", "index.json"), "utf8"));
   expect(Object.keys(SAMPLE_CASES).sort()).toEqual(samples.map((sample) => sample.id).sort());
-  for (const sample of Object.keys(SAMPLE_CASES)) {
+  for (const [sample, spec] of Object.entries(SAMPLE_CASES)) {
     const saved: { savedOn: string; result: CheckResult } = JSON.parse(readFileSync(path.join(import.meta.dirname, "..", "public", "samples", "saved", `${sample}.json`), "utf8"));
-    const run = JSON.parse(readFileSync(path.join(import.meta.dirname, "..", "eval", `run-${saved.savedOn}.json`), "utf8"));
+    const run = JSON.parse(readFileSync(path.join(import.meta.dirname, "..", "eval", spec.runFile ?? `run-${saved.savedOn}.json`), "utf8"));
     expect(JSON.parse(JSON.stringify(await savedSampleResult(sample, run))), sample).toEqual(saved.result);
+    if (sample === "internet-defense") {
+      expect(saved.result.outcome).toBe("checked");
+      if (saved.result.outcome === "checked") {
+        expect(saved.result.claims).toHaveLength(1);
+        expect(saved.result.dropped).toHaveLength(1);
+      }
+    }
   }
 }, 60_000);

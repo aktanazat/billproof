@@ -5,13 +5,13 @@ import path from "node:path";
 import sharp from "sharp";
 import { photoOf, rasterize } from "./samples/raster";
 import { renderBillPdf } from "./samples/render";
-import { callFirstYear, callTwoYears, demoBills, internetGuaranteed, yearBills, type CallTurn } from "./samples/specs";
+import { callFirstYear, callTwoYears, demoBills, internetDefense, internetGuaranteed, yearBills, type CallTurn } from "./samples/specs";
 
 const OUT = path.join(process.cwd(), "public", "samples");
 const VOICES = { company: "Flo (English (US))", customer: "Reed (English (US))" } as const;
 
 // What each sample shows, as checked live on muse-ember-1.0.
-type SampleOffer = { kind: "text"; text: string } | { kind: "call"; url: string };
+type SampleOffer = { kind: "text"; text: string } | { kind: "call"; url: string } | null;
 type Sample = { id: string; title: string; outcome: string; image: string; bills: string[]; offer: SampleOffer };
 
 async function pageImage(pdf: Buffer, file: string) {
@@ -38,27 +38,24 @@ async function speak(turns: CallTurn[], out: string) {
 }
 
 await mkdir(path.join(OUT, "year"), { recursive: true });
-const samples: Sample[] = [];
 
 const titles: Record<string, { title: string; outcome: string }> = {
   "internet-guaranteed": { title: "Internet, price guaranteed", outcome: "$30.00 to ask back" },
   "internet-expired": { title: "Internet, promo ended", outcome: "No claim: the promo ended Oct 31" },
+  "internet-defense": { title: "Fine print catches a false claim", outcome: "$15.00 claimed; $5.00 dropped by company's side" },
   "mobile-autopay": { title: "Phone, autopay credit", outcome: "$10.00 credit missing" },
 };
-for (const spec of demoBills) {
+const rendered = new Map<string, Sample>();
+for (const spec of [...demoBills, internetDefense]) {
   const pdf = await renderBillPdf(spec);
   await writeFile(path.join(OUT, `${spec.id}.pdf`), pdf);
   const png = await pageImage(pdf, path.join(OUT, `${spec.id}.png`));
   await writeFile(path.join(OUT, `${spec.id}.jpg`), await photoOf(png));
-  samples.push({ id: spec.id, ...titles[spec.id], image: `/samples/${spec.id}.png`, bills: [`/samples/${spec.id}.pdf`], offer: { kind: "text", text: spec.proof } });
+  rendered.set(spec.id, { id: spec.id, ...titles[spec.id], image: `/samples/${spec.id}.png`, bills: [`/samples/${spec.id}.pdf`], offer: { kind: "text", text: spec.proof } });
 }
 
 await speak(callTwoYears, path.join(OUT, "call-two-years.m4a"));
 await speak(callFirstYear, path.join(OUT, "call-first-year.m4a"));
-samples.push(
-  { id: "call-two-years", title: "Promise made on a call", outcome: "The rep said two years; hear it", image: `/samples/${internetGuaranteed.id}.png`, bills: [`/samples/${internetGuaranteed.id}.pdf`], offer: { kind: "call", url: "/samples/call-two-years.m4a" } },
-  { id: "call-first-year", title: "Same bill, different call", outcome: "The rep said one year; no claim", image: `/samples/${internetGuaranteed.id}.png`, bills: [`/samples/${internetGuaranteed.id}.pdf`], offer: { kind: "call", url: "/samples/call-first-year.m4a" } },
-);
 
 const yearPaths: string[] = [];
 for (const spec of yearBills) {
@@ -68,7 +65,17 @@ for (const spec of yearBills) {
   await pageImage(pdf, path.join(OUT, "year", `${spec.id}.png`));
   yearPaths.push(file);
 }
-samples.push({ id: "year", title: "A year of internet bills", outcome: "12 bills read at once; it went wrong in August", image: "/samples/year/year-12.png", bills: yearPaths, offer: { kind: "text", text: internetGuaranteed.proof } });
+
+const samples: Sample[] = [
+  rendered.get("internet-guaranteed")!,
+  rendered.get("internet-expired")!,
+  rendered.get("internet-defense")!,
+  rendered.get("mobile-autopay")!,
+  { id: "call-two-years", title: "Promise made on a call", outcome: "The rep said two years; hear it", image: `/samples/${internetGuaranteed.id}.png`, bills: [`/samples/${internetGuaranteed.id}.pdf`], offer: { kind: "call", url: "/samples/call-two-years.m4a" } },
+  { id: "call-first-year", title: "Same bill, different call", outcome: "The rep said one year; no claim", image: `/samples/${internetGuaranteed.id}.png`, bills: [`/samples/${internetGuaranteed.id}.pdf`], offer: { kind: "call", url: "/samples/call-first-year.m4a" } },
+  { id: "year", title: "A year of internet bills", outcome: "12 bills read at once; it went wrong in August", image: "/samples/year/year-12.png", bills: yearPaths, offer: { kind: "text", text: internetGuaranteed.proof } },
+  { id: "year-no-offer", title: "A year of bills, no offer", outcome: "No offer needed: bill crept up $30.50/mo", image: "/samples/year/year-12.png", bills: yearPaths, offer: null },
+];
 
 await writeFile(path.join(OUT, "index.json"), JSON.stringify(samples, null, 2));
 console.log(`wrote ${samples.length} samples to ${OUT}`);

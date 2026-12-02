@@ -91,3 +91,10 @@ h3 {
     animation: none;
   }
 }
+
+@media print {
+  li,
+  section {
+    break-inside: avoid;
+  }
+}

@@ -7,7 +7,7 @@ import type { CheckEvent, CheckInput, CheckResult, Checked } from "../src/lib/re
 import { evalBills } from "./samples/eval-specs";
 import { jpegDataUrl, photoOf, rasterize } from "./samples/raster";
 import { renderBillPdf } from "./samples/render";
-import { internetExpired, internetGuaranteed, yearBills, type BillSpec } from "./samples/specs";
+import { internetDefense, internetExpired, internetGuaranteed, yearBills, type BillSpec } from "./samples/specs";
 
 const LONG_SIDE = 1600;
 export type Variant = "pdf" | "photo" | "call" | "year";
@@ -44,21 +44,68 @@ export const cases: Case[] = [
 
 // Each sample on the start screen, by its id in public/samples/index.json, and the eval case that checked it. Their
 // saved checks (public/samples/saved) stand in when a live one is refused.
-export const SAMPLE_CASES: Record<string, { id: string; variant: Variant }> = {
+export const SAMPLE_CASES: Record<string, { id: string; variant: Variant; runFile?: string; noOffer?: boolean }> = {
   "internet-guaranteed": { id: "internet-guaranteed", variant: "pdf" },
   "internet-expired": { id: "internet-expired", variant: "pdf" },
+  "internet-defense": { id: "internet-defense", variant: "pdf", runFile: "sample-internet-defense.json" },
   "mobile-autopay": { id: "mobile-autopay", variant: "pdf" },
   "call-two-years": { id: "call-two-years", variant: "call" },
   "call-first-year": { id: "call-first-year", variant: "call" },
   year: { id: "year-12", variant: "year" },
+  "year-no-offer": { id: "year-12", variant: "year", noOffer: true },
 };
 
+const defenseCase: Case = {
+  id: internetDefense.id,
+  variant: "pdf",
+  specs: [internetDefense],
+  bills: [internetDefense],
+  offer: internetDefense.proof,
+  input: () => inputFor(internetDefense, "pdf"),
+};
+
+function stripOffer(result: CheckResult): CheckResult {
+  const dropOffer = (m: Checked): Checked => {
+    const calls = m.calls.filter((call) => call.name === "read_bill" || call.name === "reread_bill");
+    return {
+      ...m,
+      offerProvider: null,
+      providerMismatch: false,
+      promises: [],
+      transcript: null,
+      claims: [],
+      dropped: [],
+      questions: [],
+      explained: [],
+      unused: [],
+      matchedPromiseIds: [],
+      hadOffer: false,
+      calls,
+      spentMicros: calls.reduce((t, call) => t + call.costMicros, 0),
+    };
+  };
+  if (result.outcome === "checked") return dropOffer(result);
+  if (result.outcome !== "year") return result;
+  const months = result.months.map((m) => ({ ...m, result: m.result.outcome === "checked" ? dropOffer(m.result) : m.result }));
+  const calls = months.flatMap((m) => (m.result.outcome === "checked" ? m.result.calls : []));
+  const spentMicros = months.reduce((t, m) => t + m.result.spentMicros, 0);
+  return { outcome: "year", months, spentMicros, calls };
+}
+
 // A sample's saved check: the eval run's result for its case, decided again by today's rules.
-export async function savedSampleResult(sample: string, run: { raw: { id: string; variant: Variant; events: CheckEvent[] }[] }): Promise<CheckResult | null> {
+export async function savedSampleResult(
+  sample: string,
+  run: { raw?: { id: string; variant: Variant; events: CheckEvent[] }[]; id?: string; variant?: Variant; events?: CheckEvent[] },
+): Promise<CheckResult | null> {
   const target = SAMPLE_CASES[sample];
-  const c = target && cases.find((each) => each.id === target.id && each.variant === target.variant);
-  const terminal = target && run.raw.find((each) => each.id === target.id && each.variant === target.variant)?.events.at(-1);
-  return c && terminal?.type === "result" ? replayed(c, terminal.result) : null;
+  const base = target?.id === internetDefense.id ? defenseCase : target && cases.find((each) => each.id === target.id && each.variant === target.variant);
+  if (!base) return null;
+  const c = target.noOffer ? { ...base, offer: null } : base;
+  const entry = run.raw ? run.raw.find((each) => each.id === target.id && each.variant === target.variant) : run;
+  const terminal = entry?.events?.at(-1);
+  if (terminal?.type !== "result") return null;
+  const loaded = target.noOffer ? stripOffer(terminal.result) : terminal.result;
+  return replayed(c, loaded);
 }
 
 // A saved check decided again by today's rules: Muse Ember's readings and promises as saved, the bill's text rendered
@@ -69,7 +116,8 @@ async function redecided(saved: Checked, c: Case, bill: BillSpec): Promise<Check
   const decision = decide(saved.reading, saved.promises, source, proof, saved.offerProvider);
   const key = (claim: { kind: string; lineIds: string[] }) => `${claim.kind}|${[...claim.lineIds].sort().join(",")}`;
   const struck = new Set(saved.dropped.map((d) => key(d.claim)));
-  const claims = decision.claims.filter((claim) => !struck.has(key(claim))).map((claim) => ({ ...claim, lookedFor: null }));
+  const lookedForByKey = new Map(saved.claims.map((claim) => [key(claim), claim.lookedFor]));
+  const claims = decision.claims.filter((claim) => !struck.has(key(claim))).map((claim) => ({ ...claim, lookedFor: lookedForByKey.get(key(claim)) ?? null }));
   return { ...saved, claims, questions: decision.questions, explained: decision.explained };
 }
 
