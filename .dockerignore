@@ -2,8 +2,22 @@
 .next
 node_modules
 data
-eval/results
 public/pdfjs
 # In any folder: the server's key is deploy/.env, which a root-only pattern let into the build.
 **/.env*
 logs
+# Not read by the build; any change to them would otherwise rerun `pnpm build`.
+*.md
+*.tsbuildinfo
+.dockerignore
+Dockerfile
+.github
+docs
+deploy
+eval
+eslint.config.mjs
+vitest.config.ts
+**/*.test.ts
+**/*.test.tsx
+scripts
+!scripts/copy-pdfjs.mjs
