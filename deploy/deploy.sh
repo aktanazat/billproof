@@ -26,7 +26,7 @@ main() {
   printf '%s\n' "$built" | tail -1
   # Caddy's folder is mounted, so a pulled Caddyfile is seen; a reload applies it and keeps connections open.
   docker compose -p billproof exec -T caddy caddy reload --config /etc/caddy/Caddyfile
-  docker builder prune -f >/dev/null
+  # The build cache stays, so the next deploy reuses unchanged layers; Docker's own cleanup keeps it within its share of disk.
   docker image prune -f >/dev/null
 }
 main "$@"; exit
